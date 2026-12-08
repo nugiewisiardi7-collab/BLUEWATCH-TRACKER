@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STRATEGI HUB — Pemancar GPS Kapal / Seluler</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Firebase App & Realtime Database Compat SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+</head>
+<body class="bg-[#0F141D] text-slate-100 min-h-screen flex items-center justify-center p-4 font-sans">
+
+  <div class="w-full max-w-md bg-[#151B26] border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5">
+    <div class="flex items-center gap-3 border-b border-slate-800 pb-4">
+      <div class="w-10 h-10 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-sky-400 font-bold">
+        GPS
+      </div>
+      <div>
+        <h1 class="text-base font-extrabold tracking-wide text-white">STRATEGI HUB TRACKER</h1>
+        <p class="text-xs text-slate-400">Pemancar GPS Seluler Kapal — Labuan Bajo</p>
+      </div>
+    </div>
+
+    <div class="space-y-3 text-sm">
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">Nama Kapal / Perangkat Kru</label>
+        <input
+          type="text"
+          id="vesselNameInput"
+          placeholder="Contoh: KM Phinisi Komodo 01"
+          class="w-full bg-[#1E2634] border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+        />
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">Peran / Kategori</label>
+        <select
+          id="roleInput"
+          class="w-full bg-[#1E2634] border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500"
+        >
+          <option value="Kapal Wisata / Phinisi">Kapal Wisata / Phinisi</option>
+          <option value="Kapal Penyeberangan / Ferry">Kapal Penyeberangan / Ferry</option>
+          <option value="Speedboat / Perahu Cepat">Speedboat / Perahu Cepat</option>
+          <option value="Kru / Petugas Lapangan">Kru / Petugas Lapangan</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Tombol Mulai / Hentikan Tracking -->
+    <button
+      id="toggleTrackBtn"
+      onclick="toggleTracking()"
+      class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg transition flex items-center justify-center gap-2"
+    >
+      <span id="btnDot" class="w-2.5 h-2.5 rounded-full bg-white"></span>
+      <span id="btnLabel">Bagikan Lokasi Kapal</span>
+    </button>
+
+    <!-- Status Telemetry -->
+    <div class="bg-[#1E2634] border border-slate-700/80 rounded-xl p-4 space-y-2 text-xs">
+      <div class="flex justify-between">
+        <span class="text-slate-400">Status Transmisi:</span>
+        <span id="statusText" class="font-bold text-slate-300">Tidak Aktif</span>
+      </div>
+      <div class="flex justify-between">
+        <span class="text-slate-400">Koordinat Terkini:</span>
+        <span id="coordText" class="font-mono text-sky-300">-</span>
+      </div>
+      <div class="flex justify-between">
+        <span class="text-slate-400">Kecepatan / Akurasi:</span>
+        <span id="speedAccText" class="font-mono text-slate-200">-</span>
+      </div>
+      <div class="flex justify-between">
+        <span class="text-slate-400">Update Terakhir:</span>
+        <span id="timeText" class="text-slate-400">-</span>
+      </div>
+    </div>
+
+    <p class="text-[11px] text-slate-400 leading-relaxed">
+      * Pastikan izin lokasi (GPS) di browser HP diaktifkan dan layar tetap menyala selama pelayaran agar koordinat terus terkirim ke dashboard.
+    </p>
+  </div>
+
+  <script>
+    // =========================================================
+    // GANTI KONFIGURASI FIREBASE INI DENGAN MILIK ANDA
+    // =========================================================
+    const firebaseConfig = {
+      apiKey: "AIzaSyCqnFozvLpwvo_MULmQjY3Ft_j2sSSOeRQ",
+  authDomain: "bluewatch-a6c83.firebaseapp.com",
+  databaseURL: "https://bluewatch-a6c83-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "bluewatch-a6c83",
+  storageBucket: "bluewatch-a6c83.firebasestorage.app",
+  messagingSenderId: "880787719259",
+  appId: "1:880787719259:web:701e01ae06b3e0083d2b7e",
+  measurementId: "G-SBPKTJVJEG"
+};
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // Buat ID unik perangkat (disimpan di localStorage agar tetap sama saat refresh)
+    let deviceId = localStorage.getItem('strategi_hub_device_id');
+    if (!deviceId) {
+      deviceId = 'HP-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+      localStorage.setItem('strategi_hub_device_id', deviceId);
+    }
+
+    let watchId = null;
+    let isTracking = false;
+
+    function toggleTracking() {
+      if (isTracking) {
+        stopTracking();
+      } else {
+        startTracking();
+      }
+    }
+
+    function startTracking() {
+      const vesselName = document.getElementById('vesselNameInput').value.trim();
+      const role = document.getElementById('roleInput').value;
+
+      if (!vesselName) {
+        alert('Silakan isi Nama Kapal atau Perangkat terlebih dahulu.');
+        return;
+      }
+
+      if (!('geolocation' in navigator)) {
+        alert('Browser HP ini tidak mendukung GPS.');
+        return;
+      }
+
+      isTracking = true;
+      updateBtnUI(true);
+      document.getElementById('statusText').textContent = 'Mencari sinyal GPS...';
+      document.getElementById('statusText').className = 'font-bold text-amber-400';
+
+      const deviceRef = db.ref('live_vessels/' + deviceId);
+      // Hapus otomatis dari database jika koneksi browser HP terputus total
+      deviceRef.onDisconnect().remove();
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const { latitude, longitude, accuracy, speed, heading } = pos.coords;
+          const speedKnots = speed ? Number((speed * 1.94384).toFixed(1)) : 0;
+          const now = new Date();
+
+          const payload = {
+            id: deviceId,
+            vesselName: vesselName,
+            role: role,
+            lat: latitude,
+            lng: longitude,
+            accuracy: Math.round(accuracy || 0),
+            speedKnots: speedKnots,
+            heading: heading || 0,
+            updatedAt: Date.now(),
+            updatedTimeStr: now.toLocaleTimeString('id-ID')
+          };
+
+          deviceRef.set(payload);
+
+          document.getElementById('statusText').textContent = 'LIVE MENGIRIM DATA';
+          document.getElementById('statusText').className = 'font-bold text-emerald-400';
+          document.getElementById('coordText').textContent = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+          document.getElementById('speedAccText').textContent = `${speedKnots} kn / ±${Math.round(accuracy)} m`;
+          document.getElementById('timeText').textContent = payload.updatedTimeStr;
+        },
+        (err) => {
+          document.getElementById('statusText').textContent = 'Gagal: ' + err.message;
+          document.getElementById('statusText').className = 'font-bold text-rose-400';
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 3000,
+          timeout: 15000
+        }
+      );
+    }
+
+    function stopTracking() {
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+      db.ref('live_vessels/' + deviceId).remove();
+      isTracking = false;
+      updateBtnUI(false);
+      document.getElementById('statusText').textContent = 'Dihentikan';
+      document.getElementById('statusText').className = 'font-bold text-slate-400';
+    }
+
+    function updateBtnUI(active) {
+      const btn = document.getElementById('toggleTrackBtn');
+      const label = document.getElementById('btnLabel');
+      const dot = document.getElementById('btnDot');
+      if (active) {
+        btn.className = 'w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-lg transition flex items-center justify-center gap-2';
+        label.textContent = 'Hentikan Berbagi Lokasi';
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-white animate-ping';
+      } else {
+        btn.className = 'w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg transition flex items-center justify-center gap-2';
+        label.textContent = 'Bagikan Lokasi Kapal';
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-white';
+      }
+    }
+  </script>
+</body>
+</html>
